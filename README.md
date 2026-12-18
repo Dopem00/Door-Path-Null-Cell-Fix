@@ -9,6 +9,8 @@ on the way leads to a cell that does not exist in the running game.
 
 **Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/203747) · [GitHub releases](https://github.com/Dopem00/Door-Path-Null-Cell-Fix/releases)
 
+**1.0.1:** rebuilt from a neutral folder so the debug symbols carry no local paths; no code change.
+
 ## The bug in plain words
 
 To find a path that goes through doors (out of a house, through a city gate, down a trapdoor), the game searches from

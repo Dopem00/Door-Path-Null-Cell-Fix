@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (18 Dec 2026)
+
+- Rebuilt from a neutral folder so the debug symbols carry no local paths; no code change.
+
 ## 1.0.0
 
 First public release. One DLL for Skyrim AE 1.6.x / 1.7.x, SE 1.5.97 and VR 1.4.15.
