@@ -11,6 +11,8 @@ on the way leads to a cell that does not exist in the running game.
 
 **1.0.1:** rebuilt from a neutral folder so the debug symbols carry no local paths; no code change.
 
+**1.0.2:** works together with Creation Engine Tweaks' `bPathing_DoorScanCache` (see "Creation Engine Tweaks" below).
+
 ## The bug in plain words
 
 To find a path that goes through doors (out of a house, through a city gate, down a trapdoor), the game searches from
@@ -108,7 +110,9 @@ Before writing anything, the plugin checks:
 - on AE, the exact bytes `49 8B 4D 18 E8` (`mov rcx,[r13+0x18] / call`) at `+0x60`, with the call going to ID 19071
   (resolved through the Address Library);
 - otherwise (another AE build, SE, VR) it scans the first `0x100` bytes of the function for
-  `mov rcx,[reg+0x18] / call 19071` and needs **exactly one** match.
+  `mov rcx,[reg+0x18] / call 19071` and needs **exactly one** match;
+- if that call already goes into Creation Engine Tweaks (`cetweaks.dll`), it chains to it (next section); if it goes
+  anywhere else, it patches nothing.
 
 If the check fails, it logs `not applied (bytes differ)`, patches nothing, and writes the function's first bytes to its
 log. The final write is checked against the bytes it read just before. The plugin writes nothing into saves.
@@ -138,11 +142,42 @@ writes the bytes to its log.
 If you play on SE or VR, please send us your `DoorPathNullCellFix.log` (GitHub issue or Nexus comment), whether it
 says `applied` or `not applied`.
 
+### Creation Engine Tweaks
+
+[Creation Engine Tweaks](https://www.nexusmods.com/skyrimspecialedition/mods/192093) (`cetweaks.dll`, AE 1.6.1170 and
+1.7.104) has a performance option, `bPathing_DoorScanCache` (on by default), that replaces the same call at `+0x64`
+with a call to its own door cache. It loads before this plugin. Its code does not check for a null cell either, so the
+crash can happen inside it.
+
+1.0.1 found a changed call there and patched nothing. Since 1.0.2 the plugin checks where that call goes. When it
+goes into `cetweaks.dll`, directly or through the small `jmp [rip+0]` page Creation Engine Tweaks allocates next to the
+game, the plugin chains after it: a null cell is skipped as before, and every other cell goes on to Creation Engine
+Tweaks' call, so its cache keeps working. The log says:
+
+```
+ID 30933 +0x64 already calls 0x... (a jump to 0x... in cetweaks.dll) (Creation Engine Tweaks' hook on the call of ID 19071); chaining after it
+applied: ID 30933 +0x64 ...
+a cell that is not null goes on to Creation Engine Tweaks' hook, as before
+```
+
+A call into any other module, or into memory that is not such a page, is left alone (`unknown hook, left alone`),
+because we cannot know what that code expects. The same check runs in the scan on other AE builds, SE and VR, but
+Creation Engine Tweaks does not support SE 1.5.97, so there it only matters if that changes. Tested with unit tests
+(`tests/site_test.cpp`, on the 1.7.104 and 1.5.97 code and on fake call targets); not tested in game with
+`bPathing_DoorScanCache` on.
+
+You can also set `bPathing_DoorScanCache=false` in `cetweaks_user.ini`; then this plugin patches the stock call as on
+any other game.
+
 ## Log
 
 `Documents/My Games/Skyrim Special Edition/SKSE/DoorPathNullCellFix.log` (VR: `Skyrim VR/SKSE`)
 
 - `applied: ID 30933 +0x64 ... cave at 0x...`: the fix is active.
+- `... already calls 0x... in cetweaks.dll ... chaining after it`: Creation Engine Tweaks' door cache is on; the fix is
+  active in front of it (1.0.2).
+- `not applied: ... already calls 0x... in <module>; unknown hook, left alone`: another plugin rewrote the call.
+  Nothing was changed. Please tell us which plugin it is.
 - `SE runtime: ...` / `VR runtime: ...` and `... the code matched the expected pattern`: you are on a runtime we could
   not test yet, and the fix applied. Please tell us.
 - `not applied (bytes differ): ...`: your game's code is different. Nothing was changed. The lines after it, from
@@ -166,8 +201,9 @@ Install with your mod manager, or copy `SKSE/Plugins/DoorPathNullCellFix.dll` in
 `.esp` and no settings. It is safe to add or remove at any time, because it writes nothing into saves.
 
 Compatibility: works with everything that does not patch the same call site. Plugins that hook function 19071 itself
-(at its start) are fine: the call still reaches them, and a null cell simply never gets there. If another plugin has
-already rewritten the call at `+0x64`, this one finds no matching call, logs `not applied` and stays out of the way.
+(at its start) are fine: the call still reaches them, and a null cell simply never gets there. Creation Engine Tweaks
+rewrites the call at `+0x64` and is handled (see "Creation Engine Tweaks" above). If any other plugin has already
+rewritten that call, this one logs `not applied: ... unknown hook, left alone` and stays out of the way.
 Tested together with a crash-fix plugin that wraps 19071, Crash Logger SSE AE VR, and a large mod list.
 
 ## Building from source

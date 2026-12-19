@@ -1,5 +1,6 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 #include "PCH.h"
+#include "Site.h"
 
 // Door Path Null Cell Fix.
 //
@@ -30,6 +31,8 @@
 // public 1.5.97 names; its neighbour AE 30934 is SE 30123 in se_ae.csv). On those runtimes the call is found by
 // scanning the function for "mov rcx,[reg+0x18] / call 18602" and patched only if exactly one such call exists. The
 // VR Address Library carries both IDs (VR 0x1404911C0 and 0x14027A190).
+//
+// 1.0.2: when Creation Engine Tweaks already turned that call into a call of its own, the cave chains to it (Site.h).
 
 namespace
 {
@@ -84,6 +87,56 @@ namespace
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
 			return false;
 		}
+	}
+
+	bool SafeCopy(void* a_out, std::uintptr_t a_addr, std::size_t a_size)
+	{
+		__try {
+			std::memcpy(a_out, reinterpret_cast<const void*>(a_addr), a_size);
+			return true;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return false;
+		}
+	}
+
+	// the running game for Site.h
+	struct GameMemory : site::Memory
+	{
+		bool Read(std::uintptr_t a_addr, void* a_out, std::size_t a_size) const override { return SafeCopy(a_out, a_addr, a_size); }
+
+		std::string ModuleOf(std::uintptr_t a_addr) const override
+		{
+			HMODULE mod = nullptr;
+			if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					reinterpret_cast<LPCWSTR>(a_addr), &mod) ||
+				!mod) {
+				return {};
+			}
+			wchar_t    path[MAX_PATH]{};
+			const auto n = GetModuleFileNameW(mod, path, MAX_PATH);
+			if (n == 0) {
+				return "a module with no name";
+			}
+			const std::wstring_view full(path, n);
+			const auto              name = full.substr(full.find_last_of(L"\\/") + 1);
+			std::string             out;
+			for (const auto c : name) {
+				out += c < 0x80 ? static_cast<char>(c) : '?';
+			}
+			return out;
+		}
+	};
+
+	// "0x.. in cetweaks.dll", "0x.. (a jump to 0x.. in x.dll)" or "0x.. in unknown memory"
+	std::string Where(const site::Found& a_found)
+	{
+		if (!a_found.resolved) {
+			return std::format("0x{:X} in unknown memory", a_found.target);
+		}
+		if (a_found.resolved == a_found.target) {
+			return std::format("0x{:X} in {}", a_found.target, a_found.module);
+		}
+		return std::format("0x{:X} (a jump to 0x{:X} in {})", a_found.target, a_found.resolved, a_found.module);
 	}
 
 	// what the node says about itself, read without trusting anything; the offsets are the AE layout
@@ -150,21 +203,6 @@ namespace
 		}
 	};
 
-	// "mov rcx,[reg+0x18]" (REX.W, 8B, mod 01 reg rcx, no SIB, disp8 0x18) followed by "call rel32" to a_callee;
-	// returns the base register of the mov
-	std::optional<int> CallAt(std::uintptr_t a_mov, std::uintptr_t a_callee)
-	{
-		const auto b = reinterpret_cast<const std::uint8_t*>(a_mov);
-		if ((b[0] & 0xFE) != 0x48 || b[1] != 0x8B || (b[2] & 0xF8) != 0x48 || (b[2] & 7) == 4 || b[3] != 0x18 || b[4] != 0xE8) {
-			return std::nullopt;
-		}
-		const auto target = a_mov + 9 + *reinterpret_cast<const std::int32_t*>(a_mov + 5);
-		if (target != a_callee) {
-			return std::nullopt;
-		}
-		return ((b[0] & 1) << 3) | (b[2] & 7);
-	}
-
 	void LogCode(const Target& a_target, std::uintptr_t a_func)
 	{
 		logger::warn("code dump for the author: {} {} ID {} at +0x{:X}, {} bytes:", a_target.runtime,
@@ -195,38 +233,40 @@ namespace
 		const auto func = REL::ID(target.expandNodeID).address();
 		const auto callee = REL::ID(target.collectDoorsID).address();
 
-		std::uintptr_t     mov = 0;
-		std::optional<int> nodeReg;
+		const GameMemory mem;
+		site::Found      found;
 		if (target.callOffset) {
-			mov = func + target.callOffset - 4;
-			if (std::memcmp(reinterpret_cast<const void*>(mov), kAECallBytes.data(), kAECallBytes.size()) == 0) {
-				nodeReg = CallAt(mov, callee);
+			found = site::AtSite(mem, func + target.callOffset - 4, kAECallBytes, callee);
+			if (found.kind == site::Kind::kForeign) {
+				logger::warn("not applied: ID {} +0x{:X} already calls {}; unknown hook, left alone", target.expandNodeID,
+					target.callOffset, Where(found));
+				return;
 			}
-			if (!nodeReg) {
-				// a different AE build or another plugin's hook: fall back to the scan, which still demands the exact call
+			if (found.kind == site::Kind::kNone) {
+				// a different AE build: fall back to the scan, which still demands the exact call (or cetweaks' call)
 				logger::info("ID {} +0x{:X} is not \"mov rcx,[r13+0x18] / call ID {}\"; scanning the function", target.expandNodeID,
 					target.callOffset, target.collectDoorsID);
 			}
 		}
-		if (!nodeReg) {
-			int found = 0;
-			for (std::size_t off = 0; off + 9 <= kScanSize; ++off) {
-				if (const auto reg = CallAt(func + off, callee)) {
-					++found;
-					mov = func + off;
-					nodeReg = reg;
-				}
-			}
-			if (found != 1) {
-				logger::warn("not applied (bytes differ): ID {} at 0x{:X} has {} \"mov rcx,[reg+0x18] / call ID {}\" in its first 0x{:X} bytes, need exactly 1; nothing patched",
-					target.expandNodeID, func, found, target.collectDoorsID, kScanSize);
+		if (found.kind == site::Kind::kNone) {
+			found = site::Scan(mem, func, kScanSize, callee);
+			if (found.kind == site::Kind::kNone) {
+				logger::warn("not applied (bytes differ): ID {} at 0x{:X} has {} \"mov rcx,[reg+0x18] / call ID {}\"{} in its first 0x{:X} bytes, need exactly 1; nothing patched",
+					target.expandNodeID, func, found.stock, target.collectDoorsID,
+					found.chained ? std::format(" and {} into cetweaks.dll", found.chained) : std::string(), kScanSize);
 				LogCode(target, func);
 				return;
 			}
 		}
+		const auto mov = found.mov;
+		if (found.kind == site::Kind::kChain) {
+			// Creation Engine Tweaks' bPathing_DoorScanCache: keep its call for every cell that is not null
+			logger::info("ID {} +0x{:X} already calls {} (Creation Engine Tweaks' hook on the call of ID {}); chaining after it",
+				target.expandNodeID, mov + 4 - func, Where(found), target.collectDoorsID);
+		}
 
 		const auto call = mov + 4;
-		Cave       code(*nodeReg, callee, reinterpret_cast<std::uintptr_t>(&OnNullCell));
+		Cave       code(found.reg, found.target, reinterpret_cast<std::uintptr_t>(&OnNullCell));
 		code.ready();
 		// the SKSE trampoline is executable memory within rel32 reach of the game
 		auto&      trampoline = SKSE::GetTrampoline();
@@ -251,7 +291,10 @@ namespace
 
 		g_applied = true;
 		logger::info("applied: ID {} +0x{:X} (call ID {} with the node's cell) skips a null cell; node register r{}, cave at 0x{:X}",
-			target.expandNodeID, call - func, target.collectDoorsID, *nodeReg, cave);
+			target.expandNodeID, call - func, target.collectDoorsID, found.reg, cave);
+		if (found.kind == site::Kind::kChain) {
+			logger::info("a cell that is not null goes on to Creation Engine Tweaks' hook, as before");
+		}
 		if (!target.tested) {
 			logger::info("{} {}: the code matched the expected pattern; please tell the author (GitHub or Nexus) that it applied on your runtime",
 				target.runtime, ver.string("."sv));

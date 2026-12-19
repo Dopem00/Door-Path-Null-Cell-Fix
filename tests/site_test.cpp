@@ -1,0 +1,337 @@
+// Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
+// Unit tests for src/Site.h: which call gets patched, and when Creation Engine Tweaks' call is chained.
+// Build (x64 Native Tools Command Prompt): cl /std:c++latest /EHsc /W4 /I..\src site_test.cpp
+// Run: site_test [ae_30933.bin se_30122.bin]  - optional: the first 0x100 bytes of AE 1.7.104 ID 30933 and SE 1.5.97
+// ID 30122, read from your own game exe, for the checks against the real code (not shipped: they are the game's bytes).
+#include "Site.h"
+
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <vector>
+
+namespace
+{
+	int g_failed = 0;
+	int g_passed = 0;
+
+	void Check(bool a_ok, const char* a_what, int a_line)
+	{
+		if (a_ok) {
+			++g_passed;
+		} else {
+			++g_failed;
+			std::printf("FAIL line %d: %s\n", a_line, a_what);
+		}
+	}
+#define CHECK(x) Check((x), #x, __LINE__)
+
+	// fake memory: byte regions, and module ranges with names
+	struct FakeMemory : site::Memory
+	{
+		std::map<std::uintptr_t, std::vector<std::uint8_t>>          regions;
+		std::vector<std::pair<std::pair<std::uintptr_t, std::uintptr_t>, std::string>> modules;
+
+		bool Read(std::uintptr_t a_addr, void* a_out, std::size_t a_size) const override
+		{
+			for (const auto& [base, bytes] : regions) {
+				if (a_addr >= base && a_addr + a_size <= base + bytes.size()) {
+					std::memcpy(a_out, bytes.data() + (a_addr - base), a_size);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		std::string ModuleOf(std::uintptr_t a_addr) const override
+		{
+			for (const auto& [range, name] : modules) {
+				if (a_addr >= range.first && a_addr < range.second) {
+					return name;
+				}
+			}
+			return {};
+		}
+
+		std::vector<std::uint8_t>& At(std::uintptr_t a_base, std::size_t a_size)
+		{
+			auto& r = regions[a_base];
+			r.resize(a_size, 0xCC);
+			return r;
+		}
+	};
+
+	constexpr std::uintptr_t kExe = 0x140000000;
+	constexpr std::uintptr_t kExeEnd = 0x143000000;
+	constexpr std::uintptr_t kFunc = 0x1404E4CF0;     // AE 1.7.104 ID 30933
+	constexpr std::uintptr_t kCallee = 0x1402C3060;   // AE 1.7.104 ID 19071
+	constexpr std::uintptr_t kCet = 0x7FFA10000000;   // a fake cetweaks.dll, out of rel32 reach as in the real game
+	constexpr std::uintptr_t kCetHook = kCet + 0x1234;
+	constexpr std::uintptr_t kOther = 0x7FFA20000000;  // some other plugin
+	constexpr std::uintptr_t kIsland = 0x150000000;   // a page near the game, outside any module
+	constexpr std::array<std::uint8_t, 5> kAECallBytes{ 0x49, 0x8B, 0x4D, 0x18, 0xE8 };
+
+	void WriteCall(std::vector<std::uint8_t>& a_code, std::uintptr_t a_base, std::size_t a_mov, std::uint8_t a_rex, std::uint8_t a_modrm,
+		std::uintptr_t a_to)
+	{
+		const std::uint8_t mov[4]{ a_rex, 0x8B, a_modrm, 0x18 };
+		std::memcpy(a_code.data() + a_mov, mov, 4);
+		a_code[a_mov + 4] = 0xE8;
+		const auto rel = static_cast<std::int32_t>(static_cast<std::int64_t>(a_to) - static_cast<std::int64_t>(a_base + a_mov + 9));
+		std::memcpy(a_code.data() + a_mov + 5, &rel, 4);
+	}
+
+	// cetweaks' island: optional nop, jmp [rip+0], the absolute address
+	void WriteIsland(FakeMemory& a_mem, std::uintptr_t a_at, bool a_nop, std::uintptr_t a_to)
+	{
+		auto&       r = a_mem.At(a_at, 0x1000);
+		std::size_t i = 0;
+		if (a_nop) {
+			r[i++] = 0x90;
+		}
+		const std::uint8_t jmp[6]{ 0xFF, 0x25, 0, 0, 0, 0 };
+		std::memcpy(r.data() + i, jmp, 6);
+		std::memcpy(r.data() + i + 6, &a_to, 8);
+	}
+
+	FakeMemory Game()
+	{
+		FakeMemory m;
+		m.modules.push_back({ { kExe, kExeEnd }, "SkyrimSE.exe" });
+		m.modules.push_back({ { kCet, kCet + 0x200000 }, "cetweaks.dll" });
+		m.modules.push_back({ { kOther, kOther + 0x100000 }, "OtherPlugin.dll" });
+		return m;
+	}
+
+	// a synthetic AE function: the exterior call at +0x55 (mov rcx,[r13+0x10]) and the interior call at +0x60
+	FakeMemory AE(std::uintptr_t a_interiorTo)
+	{
+		auto  m = Game();
+		auto& code = m.At(kFunc, 0x100);
+		WriteCall(code, kFunc, 0x55, 0x49, 0x4D, 0x1402C0000);
+		code[0x58] = 0x10;  // disp8 0x10: the worldspace, not the cell
+		WriteCall(code, kFunc, 0x60, 0x49, 0x4D, a_interiorTo);
+		return m;
+	}
+
+	std::vector<std::uint8_t> Load(const char* a_path)
+	{
+		std::ifstream f(a_path, std::ios::binary);
+		return { std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>() };
+	}
+
+	void Synthetic()
+	{
+		using site::Kind;
+		// module name check
+		CHECK(site::IsCETweaks("cetweaks.dll"));
+		CHECK(site::IsCETweaks("CETweaks.DLL"));
+		CHECK(!site::IsCETweaks("cetweaks.dll.bak"));
+		CHECK(!site::IsCETweaks("xcetweaks.dll"));
+		CHECK(!site::IsCETweaks(""));
+
+		// stock AE: patched at +0x64 with r13, as 1.0.1
+		{
+			const auto m = AE(kCallee);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kStock);
+			CHECK(f.mov + 4 - kFunc == 0x64);
+			CHECK(f.reg == 13);
+			CHECK(f.target == kCallee);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kStock && s.mov == kFunc + 0x60 && s.stock == 1 && s.chained == 0);
+		}
+		// AE, cetweaks' island (with and without the alignment nop): chained to the island, which lands in cetweaks.dll
+		for (const bool nop : { true, false }) {
+			auto m = AE(kIsland);
+			WriteIsland(m, kIsland, nop, kCetHook);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kChain);
+			CHECK(f.target == kIsland);
+			CHECK(f.resolved == kCetHook);
+			CHECK(f.module == "cetweaks.dll");
+			CHECK(f.reg == 13);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kChain && s.mov == kFunc + 0x60 && s.stock == 0 && s.chained == 1);
+		}
+		// AE, a call straight into cetweaks.dll (if it ever loads within reach): chained
+		{
+			auto m = Game();
+			m.modules.push_back({ { 0x160000000, 0x160100000 }, "CETWEAKS.dll" });
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x60, 0x49, 0x4D, 0x160000500);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kChain && f.target == 0x160000500 && f.resolved == 0x160000500);
+		}
+		// AE, an island into another plugin: left alone, named
+		{
+			auto m = AE(kIsland);
+			WriteIsland(m, kIsland, true, kOther + 0x40);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kForeign);
+			CHECK(f.module == "OtherPlugin.dll");
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kNone && s.stock == 0 && s.chained == 0);
+		}
+		// AE, a call to other game code (inside SkyrimSE.exe): left alone
+		{
+			const auto m = AE(0x1402C4000);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kForeign && f.module == "SkyrimSE.exe");
+		}
+		// AE, a call into memory that is no island (another trampoline form): left alone, unknown memory
+		{
+			auto  m = AE(kIsland);
+			auto& r = m.At(kIsland, 0x100);
+			const std::uint8_t movRaxJmp[12]{ 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 };
+			std::memcpy(r.data(), movRaxJmp, sizeof(movRaxJmp));
+			std::memcpy(r.data() + 2, &kCetHook, 8);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kForeign && f.resolved == 0 && f.module.empty());
+		}
+		// AE, an island whose address is outside every module: left alone
+		{
+			auto m = AE(kIsland);
+			WriteIsland(m, kIsland, false, 0x7FFA30000000);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kForeign && f.resolved == 0);
+		}
+		// AE, a target that cannot be read: left alone
+		{
+			const auto m = AE(0x170000000);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kForeign && f.resolved == 0);
+		}
+		// AE, a jmp (E9) written over the call: not the expected bytes, the scan finds nothing
+		{
+			auto m = AE(kCallee);
+			m.regions[kFunc][0x64] = 0xE9;
+			CHECK(site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee).kind == Kind::kNone);
+			CHECK(site::Scan(m, kFunc, 0x100, kCallee).kind == Kind::kNone);
+		}
+		// another AE build: the call moved to +0x70 with a different register; the fixed site misses, the scan finds it
+		{
+			auto  m = Game();
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x70, 0x48, 0x4B, kCallee);  // mov rcx,[rbx+0x18]
+			CHECK(site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee).kind == Kind::kNone);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kStock && s.mov == kFunc + 0x70 && s.reg == 3);
+		}
+		// scan: two stock calls, or a stock call and a cetweaks call, or two cetweaks calls: nothing patched
+		{
+			auto  m = Game();
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x20, 0x49, 0x4D, kCallee);
+			WriteCall(code, kFunc, 0x60, 0x49, 0x4D, kCallee);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kNone && s.stock == 2);
+		}
+		{
+			auto  m = Game();
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x20, 0x49, 0x4D, kCallee);
+			WriteCall(code, kFunc, 0x60, 0x49, 0x4D, kIsland);
+			WriteIsland(m, kIsland, true, kCetHook);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kNone && s.stock == 1 && s.chained == 1);
+		}
+		{
+			auto  m = Game();
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x20, 0x49, 0x4D, kIsland);
+			WriteCall(code, kFunc, 0x60, 0x49, 0x4D, kIsland);
+			WriteIsland(m, kIsland, true, kCetHook);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kNone && s.stock == 0 && s.chained == 2);
+		}
+		// scan: rsp/r12 as the base needs a SIB byte and is not this pattern
+		{
+			auto  m = Game();
+			auto& code = m.At(kFunc, 0x100);
+			WriteCall(code, kFunc, 0x60, 0x49, 0x4C, kCallee);
+			CHECK(site::Scan(m, kFunc, 0x100, kCallee).kind == Kind::kNone);
+		}
+		// a function that cannot be read
+		{
+			const auto m = Game();
+			CHECK(site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee).kind == Kind::kNone);
+			CHECK(site::Scan(m, kFunc, 0x100, kCallee).kind == Kind::kNone);
+		}
+	}
+
+	// the real code: AE 1.7.104 ID 30933 and SE 1.5.97 ID 30122, as read from the game exes
+	void Real(const char* a_ae, const char* a_se)
+	{
+		using site::Kind;
+		const auto ae = Load(a_ae);
+		const auto se = Load(a_se);
+		CHECK(ae.size() == 0x100);
+		CHECK(se.size() == 0x100);
+		if (ae.size() != 0x100 || se.size() != 0x100) {
+			return;
+		}
+		// AE stock: exactly as 1.0.1, "applied: ID 30933 +0x64", node register r13
+		{
+			auto m = Game();
+			m.regions[kFunc] = ae;
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kStock && f.mov + 4 - kFunc == 0x64 && f.reg == 13);
+			const auto s = site::Scan(m, kFunc, 0x100, kCallee);
+			CHECK(s.kind == Kind::kStock && s.mov + 4 - kFunc == 0x64 && s.stock == 1);
+			std::printf("AE 1.7.104 stock: applied: ID 30933 +0x%llX, node register r%d\n",
+				static_cast<unsigned long long>(f.mov + 4 - kFunc), f.reg);
+		}
+		// AE with cetweaks' island at +0x64: chained there
+		{
+			auto m = Game();
+			m.regions[kFunc] = ae;
+			WriteCall(m.regions[kFunc], kFunc, 0x60, 0x49, 0x4D, kIsland);
+			WriteIsland(m, kIsland, true, kCetHook);
+			const auto f = site::AtSite(m, kFunc + 0x60, kAECallBytes, kCallee);
+			CHECK(f.kind == Kind::kChain && f.mov + 4 - kFunc == 0x64 && f.reg == 13 && f.target == kIsland);
+		}
+		// SE 1.5.97 stock: the scan finds the one call at +0x66, node register r15
+		constexpr std::uintptr_t kSEFunc = 0x140481220;
+		constexpr std::uintptr_t kSECallee = 0x140268BC0;
+		{
+			auto m = Game();
+			m.regions[kSEFunc] = se;
+			const auto s = site::Scan(m, kSEFunc, 0x100, kSECallee);
+			CHECK(s.kind == Kind::kStock && s.mov + 4 - kSEFunc == 0x66 && s.reg == 15 && s.stock == 1);
+			std::printf("SE 1.5.97 stock: applied: ID 30122 +0x%llX, node register r%d\n",
+				static_cast<unsigned long long>(s.mov + 4 - kSEFunc), s.reg);
+		}
+		// SE with the same call redirected into cetweaks.dll through an island: the scan chains there
+		{
+			auto m = Game();
+			m.regions[kSEFunc] = se;
+			WriteCall(m.regions[kSEFunc], kSEFunc, 0x62, 0x49, 0x4F, kIsland);
+			WriteIsland(m, kIsland, true, kCetHook);
+			const auto s = site::Scan(m, kSEFunc, 0x100, kSECallee);
+			CHECK(s.kind == Kind::kChain && s.mov + 4 - kSEFunc == 0x66 && s.reg == 15 && s.chained == 1 && s.stock == 0);
+		}
+		// SE with the call redirected into another plugin: nothing patched
+		{
+			auto m = Game();
+			m.regions[kSEFunc] = se;
+			WriteCall(m.regions[kSEFunc], kSEFunc, 0x62, 0x49, 0x4F, kIsland);
+			WriteIsland(m, kIsland, true, kOther + 0x10);
+			const auto s = site::Scan(m, kSEFunc, 0x100, kSECallee);
+			CHECK(s.kind == Kind::kNone && s.stock == 0 && s.chained == 0);
+		}
+	}
+}
+
+int main(int argc, char** argv)
+{
+	Synthetic();
+	if (argc >= 3) {
+		Real(argv[1], argv[2]);
+	} else {
+		std::printf("no game bytes given: the checks against the real code were skipped\n");
+	}
+	std::printf("%d passed, %d failed\n", g_passed, g_failed);
+	return g_failed ? 1 : 0;
+}
