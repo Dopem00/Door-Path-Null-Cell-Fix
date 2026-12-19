@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.3 (20 Dec 2026)
+
+- VR: fixes the message box "Failed to find the id within the address library: 30122" at SkyrimVR start, which
+  ended the game. The two IDs the plugin used on VR (30122 and 18602) are not in the VR Address Library's
+  database; they are only in its source table. VR now uses the fixed offsets from that table (`0x4911C0` and
+  `0x27A190` from the image base), on VR 1.4.15.0 only. On any other VR version: one log line `not applied: the VR
+  offsets are for Skyrim VR 1.4.15.0 only`, nothing patched, never a message box. Thanks to Lockwoodbr for the VR report.
+- SE 1.5.97: the IDs are looked up in the Address Library without the call that ends the game on a missing ID. A
+  missing ID or a missing Address Library file is now one `not applied: ...` log line instead of a crash.
+- AE: unchanged (same lookup, same check at ID 30933 +0x64, same patch).
+- All the checks from 1.0.2 stay: the scan for exactly one `mov rcx,[reg+0x18] / call` to the door collector, and the
+  chaining after Creation Engine Tweaks.
+- Log on VR names the offsets instead of the IDs (`applied: offset 0x4911C0 +0x.. (call offset 0x27A190 ...)`).
+- Unit test: fails if any SE or VR address goes through that ID lookup.
+
 ## 1.0.2 (19 Dec 2026)
 
 - Works together with Creation Engine Tweaks (`cetweaks.dll`) and its `bPathing_DoorScanCache` option (on by

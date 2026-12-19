@@ -1,6 +1,7 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 #include "PCH.h"
 #include "Site.h"
+#include "Targets.h"
 
 // Door Path Null Cell Fix.
 //
@@ -29,29 +30,18 @@
 // SE 1.5.97 / VR 1.4.15 (not tested in game): 19071 is SE ID 18602 (meh321's SE->AE address match maps SE 0x140268BC0
 // onto AE 1.6.318 0x14027B980 = 19071). ExpandNode is SE ID 30122 (0x140481220, named TeleportDoorSearch::Func1 in the
 // public 1.5.97 names; its neighbour AE 30934 is SE 30123 in se_ae.csv). On those runtimes the call is found by
-// scanning the function for "mov rcx,[reg+0x18] / call 18602" and patched only if exactly one such call exists. The
-// VR Address Library carries both IDs (VR 0x1404911C0 and 0x14027A190).
+// scanning the function for "mov rcx,[reg+0x18] / call 18602" and patched only if exactly one such call exists. VR
+// uses the same functions at fixed offsets (VR 0x1404911C0 and 0x14027A190, from the VR Address Library's addrlib.csv
+// source table; its shipped database does not carry these IDs).
 //
 // 1.0.2: when Creation Engine Tweaks already turned that call into a call of its own, the cave chains to it (Site.h).
+// 1.0.3: no REL::ID on SE or VR, which ended SkyrimVR at start on the missing ID 30122 (Targets.h).
 
 namespace
 {
 	constexpr auto kName = "DoorPathNullCellFix"sv;
 
-	struct Target
-	{
-		std::string_view runtime;
-		std::uint64_t    expandNodeID;
-		std::uint64_t    collectDoorsID;
-		std::size_t      callOffset;  // expected offset of the call; 0 = scan
-		bool             tested;
-	};
-
-	// AE (1.6.x / 1.7.x) IDs and the 1.7.104 call offset
-	constexpr Target kAE{ "AE"sv, 30933, 19071, 0x64, true };
-	// SE 1.5.97 IDs; the VR Address Library maps the same IDs on VR 1.4.15
-	constexpr Target kSE{ "SE"sv, 30122, 18602, 0, false };
-	constexpr Target kVR{ "VR"sv, 30122, 18602, 0, false };
+	using targets::Target;
 
 	constexpr std::size_t kScanSize = 0x100;  // the call sits at +0x64 on AE; the setup before it is short on every build
 
@@ -203,10 +193,23 @@ namespace
 		}
 	};
 
+	// "ID 30933" on AE / SE, "offset 0x4911C0" on VR (the IDs are not looked up there)
+	std::string FuncName(const Target& a_target)
+	{
+		return a_target.lookup == targets::Lookup::kFixed ? std::format("offset 0x{:X}", a_target.expandNodeOffset) :
+		                                                    std::format("ID {}", a_target.expandNodeID);
+	}
+
+	std::string CalleeName(const Target& a_target)
+	{
+		return a_target.lookup == targets::Lookup::kFixed ? std::format("offset 0x{:X}", a_target.collectDoorsOffset) :
+		                                                    std::format("ID {}", a_target.collectDoorsID);
+	}
+
 	void LogCode(const Target& a_target, std::uintptr_t a_func)
 	{
-		logger::warn("code dump for the author: {} {} ID {} at +0x{:X}, {} bytes:", a_target.runtime,
-			REL::Module::get().version().string("."sv), a_target.expandNodeID, a_func - REL::Module::get().base(), kScanSize);
+		logger::warn("code dump for the author: {} {} {} at +0x{:X}, {} bytes:", a_target.runtime,
+			REL::Module::get().version().string("."sv), FuncName(a_target), a_func - REL::Module::get().base(), kScanSize);
 		const auto code = reinterpret_cast<const std::uint8_t*>(a_func);
 		for (std::size_t line = 0; line < kScanSize; line += 32) {
 			std::string hex;
@@ -219,40 +222,88 @@ namespace
 		logger::warn("code dump end");
 	}
 
+	// AE only: both IDs are in every AE address library, and the AE path is the one tested in game. The one REL::ID in
+	// this plugin (tests/site_test.cpp checks that): REL::ID ends the game on a missing ID.
+	std::pair<std::uintptr_t, std::uintptr_t> ResolveAE(const Target& a_target)
+	{
+		return { REL::ID(a_target.expandNodeID).address(), REL::ID(a_target.collectDoorsID).address() };
+	}
+
+	// SE/VR: {ExpandNode, door collector}, or nothing (with one log line); never ends the game. SE looks the IDs up
+	// through REL::Offset2ID, which does not fail on a missing ID or file the way REL::ID does; VR 1.4.15 uses fixed
+	// offsets (the IDs are not in the VR Address Library's database, see Targets.h).
+	std::optional<std::pair<std::uintptr_t, std::uintptr_t>> ResolveSE(const Target& a_target, const REL::Version& a_ver)
+	{
+		const auto base = REL::Module::get().base();
+		if (a_target.lookup == targets::Lookup::kFixed) {
+			if (a_ver != REL::Version(targets::kVRVersion)) {
+				logger::warn("not applied: the VR offsets are for Skyrim VR 1.4.15.0 only, nothing patched");
+				return std::nullopt;
+			}
+			return std::pair{ base + a_target.expandNodeOffset, base + a_target.collectDoorsOffset };
+		}
+
+		// CommonLib ends the game when the address library file is missing; here that is one log line
+		const auto      file = std::format("Data/SKSE/Plugins/version-{}.bin", a_ver.string());
+		std::error_code ec;
+		if (!std::filesystem::exists(file, ec)) {
+			logger::warn("not applied: the Address Library file {} was not found (install Address Library for SKSE Plugins), nothing patched", file);
+			return std::nullopt;
+		}
+		const REL::Offset2ID table;
+		const auto           found = targets::FindIDs(table, a_target);
+		for (const auto [id, offset] : { std::pair{ a_target.expandNodeID, found[0] }, std::pair{ a_target.collectDoorsID, found[1] } }) {
+			if (offset == 0) {
+				logger::warn("not applied: Address Library ID {} is not in this game's address library, nothing patched", id);
+				return std::nullopt;
+			}
+		}
+		return std::pair{ base + found[0], base + found[1] };
+	}
+
 	void Install()
 	{
 		const auto ver = REL::Module::get().version();
 		logger::info("Skyrim {}", ver.string("."sv));
 
-		const Target& target = REL::Module::IsVR() ? kVR : REL::Module::IsAE() ? kAE : kSE;
-		if (!target.tested) {
+		const Target& target = targets::For(REL::Module::IsVR(), REL::Module::IsAE());
+		if (target.lookup == targets::Lookup::kFixed) {
+			logger::info("VR runtime: the offsets come from public address data (VR Address Library's addrlib.csv) and are not tested in game yet; patched only on an exact match");
+		} else if (!target.tested) {
 			logger::info("{} runtime: the IDs for it come from public address data and are not tested in game yet; patched only on an exact match",
 				target.runtime);
 		}
 
-		const auto func = REL::ID(target.expandNodeID).address();
-		const auto callee = REL::ID(target.collectDoorsID).address();
+		std::uintptr_t func = 0;
+		std::uintptr_t callee = 0;
+		if (target.lookup == targets::Lookup::kID) {
+			std::tie(func, callee) = ResolveAE(target);
+		} else if (const auto addresses = ResolveSE(target, ver)) {
+			std::tie(func, callee) = *addresses;
+		} else {
+			return;
+		}
 
 		const GameMemory mem;
 		site::Found      found;
 		if (target.callOffset) {
 			found = site::AtSite(mem, func + target.callOffset - 4, kAECallBytes, callee);
 			if (found.kind == site::Kind::kForeign) {
-				logger::warn("not applied: ID {} +0x{:X} already calls {}; unknown hook, left alone", target.expandNodeID,
+				logger::warn("not applied: {} +0x{:X} already calls {}; unknown hook, left alone", FuncName(target),
 					target.callOffset, Where(found));
 				return;
 			}
 			if (found.kind == site::Kind::kNone) {
 				// a different AE build: fall back to the scan, which still demands the exact call (or cetweaks' call)
-				logger::info("ID {} +0x{:X} is not \"mov rcx,[r13+0x18] / call ID {}\"; scanning the function", target.expandNodeID,
-					target.callOffset, target.collectDoorsID);
+				logger::info("{} +0x{:X} is not \"mov rcx,[r13+0x18] / call {}\"; scanning the function", FuncName(target),
+					target.callOffset, CalleeName(target));
 			}
 		}
 		if (found.kind == site::Kind::kNone) {
 			found = site::Scan(mem, func, kScanSize, callee);
 			if (found.kind == site::Kind::kNone) {
-				logger::warn("not applied (bytes differ): ID {} at 0x{:X} has {} \"mov rcx,[reg+0x18] / call ID {}\"{} in its first 0x{:X} bytes, need exactly 1; nothing patched",
-					target.expandNodeID, func, found.stock, target.collectDoorsID,
+				logger::warn("not applied (bytes differ): {} at 0x{:X} has {} \"mov rcx,[reg+0x18] / call {}\"{} in its first 0x{:X} bytes, need exactly 1; nothing patched",
+					FuncName(target), func, found.stock, CalleeName(target),
 					found.chained ? std::format(" and {} into cetweaks.dll", found.chained) : std::string(), kScanSize);
 				LogCode(target, func);
 				return;
@@ -261,8 +312,8 @@ namespace
 		const auto mov = found.mov;
 		if (found.kind == site::Kind::kChain) {
 			// Creation Engine Tweaks' bPathing_DoorScanCache: keep its call for every cell that is not null
-			logger::info("ID {} +0x{:X} already calls {} (Creation Engine Tweaks' hook on the call of ID {}); chaining after it",
-				target.expandNodeID, mov + 4 - func, Where(found), target.collectDoorsID);
+			logger::info("{} +0x{:X} already calls {} (Creation Engine Tweaks' hook on the call of {}); chaining after it",
+				FuncName(target), mov + 4 - func, Where(found), CalleeName(target));
 		}
 
 		const auto call = mov + 4;
@@ -290,8 +341,8 @@ namespace
 		}
 
 		g_applied = true;
-		logger::info("applied: ID {} +0x{:X} (call ID {} with the node's cell) skips a null cell; node register r{}, cave at 0x{:X}",
-			target.expandNodeID, call - func, target.collectDoorsID, found.reg, cave);
+		logger::info("applied: {} +0x{:X} (call {} with the node's cell) skips a null cell; node register r{}, cave at 0x{:X}",
+			FuncName(target), call - func, CalleeName(target), found.reg, cave);
 		if (found.kind == site::Kind::kChain) {
 			logger::info("a cell that is not null goes on to Creation Engine Tweaks' hook, as before");
 		}

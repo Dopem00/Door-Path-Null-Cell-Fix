@@ -1,14 +1,18 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
-// Unit tests for src/Site.h: which call gets patched, and when Creation Engine Tweaks' call is chained.
+// Unit tests for src/Site.h: which call gets patched, and when Creation Engine Tweaks' call is chained. Since 1.0.3 also
+// src/Targets.h and src/main.cpp: no target resolves through REL::ID on SE or VR (that ended SkyrimVR at start).
 // Build (x64 Native Tools Command Prompt): cl /std:c++latest /EHsc /W4 /I..\src site_test.cpp
 // Run: site_test [ae_30933.bin se_30122.bin]  - optional: the first 0x100 bytes of AE 1.7.104 ID 30933 and SE 1.5.97
 // ID 30122, read from your own game exe, for the checks against the real code (not shipped: they are the game's bytes).
 #include "Site.h"
+#include "Targets.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <sstream>
 #include <vector>
 
 namespace
@@ -261,6 +265,85 @@ namespace
 		}
 	}
 
+	// 1.0.3: how each runtime finds the two functions. REL::ID ends the game on an ID the address library does not
+	// have; VR's shipped database has neither 30122 nor 18602, so VR must never use it.
+	struct Entry
+	{
+		std::uint64_t id;
+		std::uint64_t offset;
+	};
+
+	std::string MainSource()
+	{
+		const auto    path = std::filesystem::path(__FILE__).parent_path() / ".." / "src" / "main.cpp";
+		std::ifstream f(path, std::ios::binary);
+		std::ostringstream text;
+		text << f.rdbuf();
+		// code only: drop // comments
+		std::string out;
+		std::istringstream in(text.str());
+		for (std::string line; std::getline(in, line);) {
+			if (const auto c = line.find("//"); c != std::string::npos) {
+				line.resize(c);
+			}
+			out += line + "\n";
+		}
+		return out;
+	}
+
+	std::size_t Count(const std::string& a_text, std::string_view a_what)
+	{
+		std::size_t n = 0;
+		for (auto at = a_text.find(a_what); at != std::string::npos; at = a_text.find(a_what, at + 1)) {
+			++n;
+		}
+		return n;
+	}
+
+	void Targets()
+	{
+		using targets::Lookup;
+		// VR: never REL::ID, whatever IsAE says; fixed offsets = addrlib.csv's VR addresses of 30122 / 18602, 1.4.15.0 only
+		CHECK(&targets::For(true, false) == &targets::kVR);
+		CHECK(&targets::For(true, true) == &targets::kVR);
+		CHECK(targets::kVR.lookup == Lookup::kFixed);
+		CHECK(targets::kVR.expandNodeOffset == 0x1404911C0 - kExe);
+		CHECK(targets::kVR.collectDoorsOffset == 0x14027A190 - kExe);
+		CHECK((targets::kVRVersion == std::array<std::uint16_t, 4>{ 1, 4, 15, 0 }));
+		CHECK(targets::kVR.callOffset == 0 && !targets::kVR.tested);
+		// SE: the IDs through REL::Offset2ID, never REL::ID
+		CHECK(&targets::For(false, false) == &targets::kSE);
+		CHECK(targets::kSE.lookup == Lookup::kOffset2ID);
+		CHECK(targets::kSE.expandNodeID == 30122 && targets::kSE.collectDoorsID == 18602);
+		// AE: unchanged (REL::ID, 30933 / 19071, the known call at +0x64)
+		CHECK(&targets::For(false, true) == &targets::kAE);
+		CHECK(targets::kAE.lookup == Lookup::kID && targets::kAE.expandNodeID == 30933 && targets::kAE.collectDoorsID == 19071 &&
+			  targets::kAE.callOffset == 0x64);
+		// the Offset2ID lookup: SE 1.5.97's offsets (offsets-1-5-97-0.csv); a missing or zero entry is 0, never a throw
+		{
+			const std::vector<Entry> table{ { 18601, 0x268B00 }, { 18602, 0x268BC0 }, { 30122, 0x481220 }, { 30123, 0x4812F0 } };
+			const auto found = targets::FindIDs(table, targets::kSE);
+			CHECK(found[0] == 0x481220 && found[1] == 0x268BC0);
+			const std::vector<Entry> missing{ { 18602, 0x268BC0 }, { 30122, 0 } };
+			const auto none = targets::FindIDs(missing, targets::kSE);
+			CHECK(none[0] == 0 && none[1] == 0x268BC0);
+			CHECK((targets::FindIDs(std::vector<Entry>{}, targets::kSE) == std::array<std::uint64_t, 2>{}));
+		}
+		// the plugin's source: REL::ID appears only in ResolveAE, and ResolveAE runs only for Lookup::kID (AE)
+		{
+			const auto src = MainSource();
+			CHECK(!src.empty());
+			const auto begin = src.find("ResolveAE(const Target& a_target)");
+			const auto end = src.find("\n\t}\n", begin);
+			CHECK(begin != std::string::npos && end != std::string::npos);
+			const auto body = begin != std::string::npos && end != std::string::npos ? src.substr(begin, end - begin) : std::string();
+			CHECK(Count(src, "REL::ID(") == 2 && Count(body, "REL::ID(") == 2);
+			CHECK(Count(src, "REL::ID ") == 0 && Count(src, "REL::ID{") == 0 && Count(src, "RELOCATION_ID") == 0 && Count(src, "REL::RelocationID") == 0);
+			CHECK(Count(src, "ResolveAE(") == 2);
+			CHECK(Count(src, "if (target.lookup == targets::Lookup::kID) {\n\t\t\tstd::tie(func, callee) = ResolveAE(target);") == 1);
+		}
+	}
+
 	// the real code: AE 1.7.104 ID 30933 and SE 1.5.97 ID 30122, as read from the game exes
 	void Real(const char* a_ae, const char* a_se)
 	{
@@ -312,6 +395,18 @@ namespace
 			const auto s = site::Scan(m, kSEFunc, 0x100, kSECallee);
 			CHECK(s.kind == Kind::kChain && s.mov + 4 - kSEFunc == 0x66 && s.reg == 15 && s.chained == 1 && s.stock == 0);
 		}
+		// VR 1.4.15 (no VR exe here, so SE's code): the same function at VR's fixed offsets only moves the call's rel32;
+		// re-encoded for VR's addresses the scan finds it, SE's own rel32 at VR's address is refused
+		{
+			constexpr std::uintptr_t kVRFunc = kExe + targets::kVR.expandNodeOffset;
+			constexpr std::uintptr_t kVRCallee = kExe + targets::kVR.collectDoorsOffset;
+			auto m = Game();
+			m.regions[kVRFunc] = se;
+			CHECK(site::Scan(m, kVRFunc, 0x100, kVRCallee).kind == Kind::kNone);
+			WriteCall(m.regions[kVRFunc], kVRFunc, 0x62, 0x49, 0x4F, kVRCallee);
+			const auto s = site::Scan(m, kVRFunc, 0x100, kVRCallee);
+			CHECK(s.kind == Kind::kStock && s.mov + 4 - kVRFunc == 0x66 && s.reg == 15 && s.stock == 1);
+		}
 		// SE with the call redirected into another plugin: nothing patched
 		{
 			auto m = Game();
@@ -327,6 +422,7 @@ namespace
 int main(int argc, char** argv)
 {
 	Synthetic();
+	Targets();
 	if (argc >= 3) {
 		Real(argv[1], argv[2]);
 	} else {

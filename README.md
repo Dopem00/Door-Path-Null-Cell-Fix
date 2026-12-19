@@ -13,6 +13,10 @@ on the way leads to a cell that does not exist in the running game.
 
 **1.0.2:** works together with Creation Engine Tweaks' `bPathing_DoorScanCache` (see "Creation Engine Tweaks" below).
 
+**1.0.3:** VR no longer stops at start with "Failed to find the id within the address library: 30122". VR 1.4.15 now uses
+fixed offsets, not the VR Address Library (see "Runtime coverage"). On SE, a missing Address Library ID or file is one
+`not applied` log line instead of a crash. AE unchanged.
+
 ## The bug in plain words
 
 To find a path that goes through doors (out of a house, through a city gate, down a trapdoor), the game searches from
@@ -59,8 +63,8 @@ AI and package frames instead of the HUD. On SE 1.5.97 and VR the offsets differ
 
 ## Technical write-up
 
-Address Library IDs are AE IDs (shared by 1.6.x and 1.7.x). The SE 1.5.97 IDs (also used on VR through the VR Address
-Library) are in the table under "Runtime coverage".
+Address Library IDs are AE IDs (shared by 1.6.x and 1.7.x). The SE 1.5.97 IDs and the VR 1.4.15 offsets are in the
+table under "Runtime coverage".
 
 | ID | What it is |
 |---|---|
@@ -123,20 +127,24 @@ log. The final write is checked against the bytes it read just before. The plugi
 |---|---|
 | 1.7.104 | Verified: the bytes were checked against the game's code, and the fix was tested in game (after four crashes with this signature in one night, the same step out of the building runs with no crash, and the log shows the null cell caught) |
 | Other AE builds (1.6.x, other 1.7.x) | Byte-check guarded: patched only on the exact call, otherwise "not applied" |
-| SE 1.5.97 | Needs a player's log to confirm. Patched only if the scan finds exactly one `mov rcx,[reg+0x18] / call 18602`; otherwise it logs "not applied" plus the function's bytes |
-| VR 1.4.15 | Needs a player's log to confirm. Same as SE |
+| SE 1.5.97 | Not tested in game; needs a player's log to confirm. Patched only if the scan finds exactly one `mov rcx,[reg+0x18] / call 18602`; otherwise it logs "not applied" plus the function's bytes. A missing ID or Address Library file is one "not applied" line (1.0.3) |
+| VR 1.4.15 | Not tested in game; needs a player's log to confirm. Fixed offsets on VR 1.4.15.0 only (1.0.3), then the same scan as SE; any other VR version: one "not applied" line, nothing patched |
 
-| | AE | SE 1.5.97 | VR 1.4.15 (via the VR Address Library) |
+| | AE | SE 1.5.97 | VR 1.4.15 (fixed offsets, since 1.0.3) |
 |---|---|---|---|
-| ExpandNode | 30933 | 30122 (`0x140481220`) | 30122 (`0x1404911C0`) |
-| collect a cell's doors | 19071 | 18602 (`0x140268BC0`) | 18602 (`0x14027A190`) |
+| ExpandNode | 30933 | 30122 (`0x140481220`) | offset `0x4911C0` (`0x1404911C0`, SE 30122) |
+| collect a cell's doors | 19071 | 18602 (`0x140268BC0`) | offset `0x27A190` (`0x14027A190`, SE 18602) |
 
 Sources, all in [alandtse/skyrim_vr_address_library](https://github.com/alandtse/skyrim_vr_address_library):
 meh321's SE-to-AE address match (`se-ae-attempted-match.csv`) maps SE `0x140268BC0` to AE 1.6.318 `0x14027B980`
 (ID 19071). ExpandNode has no direct row there, but its neighbour AE 30934 is SE 30123 (`se_ae.csv`,
 `TeleportDoorSearch::Func2`), and the public 1.5.97 names (`1.5.97_comments.csv`) call SE `0x140481220`
-`TeleportDoorSearch::Func1`. The VR addresses come from `addrlib.csv`, the source of the VR Address Library. The SE and
-VR code bytes have not been seen by us. That is why the plugin demands exactly one matching call and, on a mismatch,
+`TeleportDoorSearch::Func1`. The VR addresses come from `addrlib.csv` (and `sse_vr.csv`), the source tables of the
+VR Address Library. The `database.csv` the VR Address Library ships does not carry IDs 30122 and 18602, so 1.0.0 to
+1.0.2, which looked them up there, stopped SkyrimVR at start with "Failed to find the id within the address library:
+30122". Since 1.0.3 VR uses the two addresses as fixed offsets from the image base, on VR 1.4.15.0 only (VR has one
+build); the VR Address Library is not used. The SE code bytes were read from the 1.5.97 exe (the scan finds the one
+call at +0x66, node register r15); the VR code bytes have not been seen by us. That is why the plugin demands exactly one matching call and, on a mismatch,
 writes the bytes to its log.
 
 If you play on SE or VR, please send us your `DoorPathNullCellFix.log` (GitHub issue or Nexus comment), whether it
@@ -179,7 +187,11 @@ any other game.
 - `not applied: ... already calls 0x... in <module>; unknown hook, left alone`: another plugin rewrote the call.
   Nothing was changed. Please tell us which plugin it is.
 - `SE runtime: ...` / `VR runtime: ...` and `... the code matched the expected pattern`: you are on a runtime we could
-  not test yet, and the fix applied. Please tell us.
+  not test yet, and the fix applied. Please tell us. On VR the lines name offsets instead of IDs
+  (`applied: offset 0x4911C0 +0x... (call offset 0x27A190 ...)`).
+- `not applied: the VR offsets are for Skyrim VR 1.4.15.0 only`: another VR version. Nothing was changed (1.0.3).
+- `not applied: Address Library ID ... is not in this game's address library` / `... file ... was not found`: SE
+  without the matching Address Library. Nothing was changed, and the game goes on (1.0.3).
 - `not applied (bytes differ): ...`: your game's code is different. Nothing was changed. The lines after it, from
   `code dump for the author` to `code dump end`, are the function's bytes: please send them to us.
 - `first null cell skipped this session: node ...`: once per session, the first time the fix catches a null cell, with
@@ -194,8 +206,8 @@ of through it.
 ## Install
 
 Requirements: [SKSE64](https://skse.silverlock.org/) and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
-(AE version on AE, "All in one" on SE 1.5.97). On VR: [SKSEVR](https://skse.silverlock.org/) and
-[VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101).
+(AE version on AE, "All in one" on SE 1.5.97). On VR: [SKSEVR](https://skse.silverlock.org/); since 1.0.3 VR does not
+need the [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101) for this plugin.
 
 Install with your mod manager, or copy `SKSE/Plugins/DoorPathNullCellFix.dll` into `Data/SKSE/Plugins/`. It has no
 `.esp` and no settings. It is safe to add or remove at any time, because it writes nothing into saves.
