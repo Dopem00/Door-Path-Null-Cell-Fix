@@ -163,8 +163,8 @@ a cell that is not null goes on to Creation Engine Tweaks' hook, as before
 A call into any other module, or into memory that is not such a page, is left alone (`unknown hook, left alone`),
 because we cannot know what that code expects. The same check runs in the scan on other AE builds, SE and VR, but
 Creation Engine Tweaks does not support SE 1.5.97, so there it only matters if that changes. Tested with unit tests
-(`tests/site_test.cpp`, on the 1.7.104 and 1.5.97 code and on fake call targets); not tested in game with
-`bPathing_DoorScanCache` on.
+(`tests/site_test.cpp`, on the 1.7.104 and 1.5.97 code and on fake call targets) and in game on AE 1.7.104 with
+`bPathing_DoorScanCache` on: the log shows the chain line, then `applied`.
 
 You can also set `bPathing_DoorScanCache=false` in `cetweaks_user.ini`; then this plugin patches the stock call as on
 any other game.
