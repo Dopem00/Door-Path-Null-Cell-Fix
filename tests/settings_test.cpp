@@ -42,11 +42,11 @@ int main()
 	Expect(Read("bNotify=yes\n").notify, "a value not understood keeps the default");
 	Expect(Read("; bNotify=false\nsomething=else\nbNotify\n").notify, "commented key, unknown key, no '=': defaults");
 	Expect(Read("bNotify=FALSE\nbNotify=true\n").notify, "the last line wins");
-	// the shipped ini: the default, on
+	// the repo's sample ini (not in the download since 1.1.0 round 2): the default, on, so copying it changes nothing
 	{
 		std::ifstream in(std::filesystem::path(__FILE__).parent_path() / ".." / "DoorPathNullCellFix.ini");
-		Expect(static_cast<bool>(in), "the shipped ini is there");
-		Expect(dpncf::ReadSettings(in).notify, "the shipped ini: bNotify=true");
+		Expect(static_cast<bool>(in), "the sample ini is there");
+		Expect(dpncf::ReadSettings(in).notify, "the sample ini: bNotify=true");
 	}
 	std::printf("%d passed, %d failed\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

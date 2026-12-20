@@ -1,7 +1,8 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 #pragma once
 // Data/SKSE/Plugins/DoorPathNullCellFix.ini, kept free of CommonLib so tests/settings_test.cpp can read it. The file is
-// optional: missing, or a key missing or not understood, means the default.
+// optional and not in the download (a mod manager update would overwrite a player's edit): missing, or a key missing or
+// not understood, means the default. The repo's DoorPathNullCellFix.ini is the sample the README points to.
 #include <algorithm>
 #include <cctype>
 #include <istream>

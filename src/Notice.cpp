@@ -37,7 +37,9 @@ namespace dpncf::notice
 		constexpr std::size_t    kMaxReported = 512;  // doors kept for the counts; more are counted in total only
 		constexpr std::size_t    kFrames = 24;        // return addresses taken from the search's stack
 		constexpr std::size_t    kFramesLogged = 12;
-		constexpr std::uintptr_t kMarkerPathSize = 0x130;  // AE 40517 ends at +0x122 (1.7.104); its call into the search is at +0xD8
+		constexpr std::uintptr_t kMarkerPathSize = 0x130;  // AE 40517 ends at +0x122 (1.7.104); its call into the search is at +0xD8.
+		                                                   // Measured on AE only: on SE/VR a different length can only make the
+		                                                   // "searched by" label wrong, never more (the stack is logged below it)
 
 		LookupFormByID_t     g_lookupFormByID{ nullptr };
 		LookupByHandle_t     g_lookupByHandle{ nullptr };
@@ -329,7 +331,7 @@ namespace dpncf::notice
 				g_settings = ReadSettings(in);
 			}
 			logger::info("notice: bNotify={} ({}); the log line is always written", g_settings.notify,
-				found ? "DoorPathNullCellFix.ini"sv : "no DoorPathNullCellFix.ini, defaults"sv);
+				found ? "DoorPathNullCellFix.ini"sv : "no DoorPathNullCellFix.ini (optional, not in the download; see the README), defaults"sv);
 		}
 	}
 

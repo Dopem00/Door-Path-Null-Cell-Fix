@@ -13,3 +13,10 @@
 - Both lines above are done: kSE and kVR are marked tested, the SE and VR load lines say "confirmed in game on 1.5.97" /
   "on 1.4.15", and the "please tell the author" line no longer prints on any shipped runtime (all three are tested).
 - Left: the release (zip + pdb) on GitHub, Nexus 203747 and Dwemer 6814, each on the user's OK.
+
+## 1.1.0 round 2 (20 Dec 2026, not released yet)
+
+- The ini is no longer in the main zip (a mod manager update would overwrite a player's `bNotify=false`); the DLL
+  uses the defaults without it, and the README carries its text. The repo keeps `DoorPathNullCellFix.ini` as the sample.
+- `BuildPlayerMarkerPath`'s length (0x130) is measured on AE only; on SE/VR only the "searched by" label could be off.
+  If an SE or VR log ever shows the marker path in the stack but "not the player's quest-marker path", measure it there.

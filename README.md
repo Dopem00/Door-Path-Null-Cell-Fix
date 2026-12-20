@@ -18,8 +18,8 @@ fixed offsets, not the VR Address Library (see "Runtime coverage"). On SE, a mis
 `not applied` log line instead of a crash. AE unchanged.
 
 **1.1.0:** names the door it stepped in for, in the log and in an on-screen notice: "Door Path Null Cell Fix stopped a
-crash at <door> (<place>). See the log." (see "Which door?" below; the notice can be turned off in the optional
-`DoorPathNullCellFix.ini`). The patch itself is the same as 1.0.3. SE 1.5.97 and VR 1.4.15 are confirmed in game.
+crash at <door> (<place>). See the log." (see "Which door?" below; the notice can be turned off in an optional
+`DoorPathNullCellFix.ini`, which you make yourself: see "Settings" under "Install"). The patch itself is the same as 1.0.3. SE 1.5.97 and VR 1.4.15 are confirmed in game.
 
 ## The bug in plain words
 
@@ -137,6 +137,8 @@ on the main thread (an SKSE task): it looks the door up again by FormID and logs
 - who searched: "the player's quest-marker path" when `PlayerCharacter::BuildPlayerMarkerPath` is on the stack, else
   "not the player's quest-marker path" (an NPC's trip or another path search), whether it ran on the main thread, and
   the first 12 return addresses as `module+offset`. The search object itself holds no actor, so an NPC is not named.
+  The length of `BuildPlayerMarkerPath` used for this check is measured on AE 1.7.104; on SE and VR a different length
+  could only make this label wrong, never anything else, and the stack below it shows the truth.
 
 Each door is reported and shown once per game session; every later time is counted. All null-cell children of one
 search share one node (the search keys nodes by their cell), so when several doors lead to "no cell", the one named is
@@ -231,7 +233,8 @@ any other game.
 - `SE runtime: ... confirmed in game on 1.5.97` / `VR runtime: ... confirmed in game on 1.4.15` (1.1.0; up to 1.0.3:
   "not tested in game yet"): which address data the runtime uses. On VR the lines name offsets instead of IDs
   (`applied: offset 0x4911C0 +0x... (call offset 0x27A190 ...)`).
-- `notice: bNotify=true (...)`: the on-screen notice setting, from `DoorPathNullCellFix.ini` or the default (1.1.0).
+- `notice: bNotify=true (...)`: the on-screen notice setting, from your `DoorPathNullCellFix.ini` or, without one, the
+  default (1.1.0).
 - `not applied: the VR offsets are for Skyrim VR 1.4.15.0 only`: another VR version. Nothing was changed (1.0.3).
 - `not applied: Address Library ID ... is not in this game's address library` / `... file ... was not found`: SE
   without the matching Address Library. Nothing was changed, and the game goes on (1.0.3).
@@ -260,9 +263,20 @@ need the [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecial
 Install with your mod manager, or copy `SKSE/Plugins/DoorPathNullCellFix.dll` into `Data/SKSE/Plugins/`. It has no
 `.esp`. It is safe to add or remove at any time, because it writes nothing into saves.
 
-Settings (1.1.0, optional): `SKSE/Plugins/DoorPathNullCellFix.ini` with `bNotify=true` (the default) shows
-"Door Path Null Cell Fix stopped a crash at <door> (<place>). See the log." once per door per game session;
-`bNotify=false` turns the notice off. The log names the door either way. Without the file, the defaults apply.
+Settings (1.1.0, optional): the download has no ini, so a mod manager update never overwrites your edit. Without the
+file the defaults apply. To change a setting, make `Data/SKSE/Plugins/DoorPathNullCellFix.ini` yourself (with a mod
+manager: put it in its own small mod, or in MO2's overwrite folder) with these lines:
+
+```ini
+[Notice]
+; true (the default): when the fix stops a crash, show "Door Path Null Cell Fix stopped a crash at <door> (<place>).
+; See the log." on screen, at most once per door per game session. false: no notice.
+bNotify=false
+```
+
+`bNotify` is the only key. `true`/`1` shows the notice, `false`/`0` turns it off; a missing key or a value not
+understood keeps the default (`true`). Case, spaces, `[Section]` lines and `;`/`#` comments do not matter. The log names
+the door either way. The same text is in the repo as `DoorPathNullCellFix.ini`.
 
 Compatibility: works with everything that does not patch the same call site. Plugins that hook function 19071 itself
 (at its start) are fine: the call still reaches them, and a null cell simply never gets there. Creation Engine Tweaks

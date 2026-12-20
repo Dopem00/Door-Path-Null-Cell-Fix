@@ -8,8 +8,9 @@
   and the stack. The door comes from the search node itself (`+0x20`, the door the node was built from); the hook only
   reads that pointer, the door's FormID and the stack, and the rest runs on the main thread.
 - On-screen notice, at most once per door per session: "Door Path Null Cell Fix stopped a crash at <door> (<place>).
-  See the log." Optional `DoorPathNullCellFix.ini` (shipped): `bNotify=true`; `false` turns the notice off, the log
-  always writes. A missing ini means the defaults.
+  See the log." Optional `DoorPathNullCellFix.ini`, not in the download so a mod manager update never overwrites an
+  edit (the README has its text): `bNotify=true` is the default; `false` turns the notice off, the log always writes.
+  A missing ini means the defaults.
 - `null cell skipped N time(s)` (on new game, load and save) is followed by one `N time(s): door ...` line per door.
 - SE 1.5.97 and VR 1.4.15 are confirmed in game (thanks BlockCode and Lockwoodbr): their load lines say so, and the
   "please tell the author" line is gone for them.
