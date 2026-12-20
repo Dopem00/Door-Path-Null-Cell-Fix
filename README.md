@@ -127,7 +127,7 @@ log. The final write is checked against the bytes it read just before. The plugi
 |---|---|
 | 1.7.104 | Verified: the bytes were checked against the game's code, and the fix was tested in game (after four crashes with this signature in one night, the same step out of the building runs with no crash, and the log shows the null cell caught) |
 | Other AE builds (1.6.x, other 1.7.x) | Byte-check guarded: patched only on the exact call, otherwise "not applied" |
-| SE 1.5.97 | Not tested in game; needs a player's log to confirm. Patched only if the scan finds exactly one `mov rcx,[reg+0x18] / call 18602`; otherwise it logs "not applied" plus the function's bytes. A missing ID or Address Library file is one "not applied" line (1.0.3) |
+| SE 1.5.97 | Confirmed in game by BlockCode (20 Dec): 1.0.3 logged `applied: ID 30122 +0x66` (node register r15) and the code matched the expected pattern. Patched only if the scan finds exactly one `mov rcx,[reg+0x18] / call 18602`; otherwise it logs "not applied" plus the function's bytes. A missing ID or Address Library file is one "not applied" line (1.0.3) |
 | VR 1.4.15 | Tested in game by a player: 1.0.3 logged `applied: offset 0x4911C0 +0x66` (node register r15) and the code matched the expected pattern, on a list of about 1,950 plugins (thanks, Lockwoodbr). Fixed offsets on VR 1.4.15.0 only (1.0.3), then the same scan as SE; any other VR version: one "not applied" line, nothing patched |
 
 | | AE | SE 1.5.97 | VR 1.4.15 (fixed offsets, since 1.0.3) |
@@ -144,7 +144,7 @@ VR Address Library. The `database.csv` the VR Address Library ships does not car
 1.0.2, which looked them up there, stopped SkyrimVR at start with "Failed to find the id within the address library:
 30122". Since 1.0.3 VR uses the two addresses as fixed offsets from the image base, on VR 1.4.15.0 only (VR has one
 build); the VR Address Library is not used. The SE code bytes were read from the 1.5.97 exe (the scan finds the one
-call at +0x66, node register r15); the VR code bytes have since been seen in a player's log and matched the same way (tested in game on VR 1.4.15 by Lockwoodbr, 19 Dec 2026: `applied: offset 0x4911C0 +0x66`, node register r15). That is why the plugin demands exactly one matching call and, on a mismatch,
+call at +0x66, node register r15); the VR code bytes have since been seen in a player's log and matched the same way (tested in game on VR 1.4.15 by Lockwoodbr, 19 Dec 2026: `applied: offset 0x4911C0 +0x66`, node register r15), and the SE code was confirmed in game on 1.5.97 by BlockCode (20 Dec 2026: `applied: ID 30122 +0x66`, node register r15). That is why the plugin demands exactly one matching call and, on a mismatch,
 writes the bytes to its log.
 
 If you play on SE, please send us your `DoorPathNullCellFix.log` (GitHub issue or Nexus comment), whether it
@@ -251,3 +251,4 @@ Run it from a "x64 Native Tools Command Prompt for VS 2022". The DLL and PDB end
 ## Thanks
 
 - Lockwoodbr: reported the VR start error in 1.0.2 and tested 1.0.3 on Skyrim VR 1.4.15 (applied).
+- BlockCode: tested 1.0.3 on Skyrim SE 1.5.97 and posted the log (applied), 20 Dec 2026.
