@@ -1,13 +1,17 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 // Unit tests for src/Site.h: which call gets patched, and when Creation Engine Tweaks' call is chained. Since 1.0.3 also
-// src/Targets.h and src/main.cpp: no target resolves through REL::ID on SE or VR (that ended SkyrimVR at start).
+// src/Targets.h and src/main.cpp: no target resolves through REL::ID on SE or VR (that ended SkyrimVR at start). Since
+// 1.1.0 also the notice's IDs and offsets, and src/Notice.cpp: no REL::ID there at all.
 // Build (x64 Native Tools Command Prompt): cl /std:c++latest /EHsc /W4 /I..\src site_test.cpp
-// Run: site_test [ae_30933.bin se_30122.bin]  - optional: the first 0x100 bytes of AE 1.7.104 ID 30933 and SE 1.5.97
-// ID 30122, read from your own game exe, for the checks against the real code (not shipped: they are the game's bytes).
+// Run: site_test [ae_30933.bin se_30122.bin [database.csv]]  - optional: the first 0x100 bytes of AE 1.7.104 ID 30933
+// and SE 1.5.97 ID 30122, read from your own game exe, for the checks against the real code (not shipped: they are the
+// game's bytes); and the VR Address Library's database.csv (alandtse/skyrim_vr_address_library), for the VR offsets.
 #include "Site.h"
 #include "Targets.h"
 
+#include <cctype>
 #include <cstdio>
+#include <string>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -273,9 +277,9 @@ namespace
 		std::uint64_t offset;
 	};
 
-	std::string MainSource()
+	std::string MainSource(const char* a_file = "main.cpp")
 	{
-		const auto    path = std::filesystem::path(__FILE__).parent_path() / ".." / "src" / "main.cpp";
+		const auto    path = std::filesystem::path(__FILE__).parent_path() / ".." / "src" / a_file;
 		std::ifstream f(path, std::ios::binary);
 		std::ostringstream text;
 		text << f.rdbuf();
@@ -310,11 +314,12 @@ namespace
 		CHECK(targets::kVR.expandNodeOffset == 0x1404911C0 - kExe);
 		CHECK(targets::kVR.collectDoorsOffset == 0x14027A190 - kExe);
 		CHECK((targets::kVRVersion == std::array<std::uint16_t, 4>{ 1, 4, 15, 0 }));
-		CHECK(targets::kVR.callOffset == 0 && !targets::kVR.tested);
+		CHECK(targets::kVR.callOffset == 0 && targets::kVR.tested);  // confirmed in game by Lockwoodbr (1.0.3)
 		// SE: the IDs through REL::Offset2ID, never REL::ID
 		CHECK(&targets::For(false, false) == &targets::kSE);
 		CHECK(targets::kSE.lookup == Lookup::kOffset2ID);
 		CHECK(targets::kSE.expandNodeID == 30122 && targets::kSE.collectDoorsID == 18602);
+		CHECK(targets::kSE.tested);  // confirmed in game by BlockCode (1.0.3)
 		// AE: unchanged (REL::ID, 30933 / 19071, the known call at +0x64)
 		CHECK(&targets::For(false, true) == &targets::kAE);
 		CHECK(targets::kAE.lookup == Lookup::kID && targets::kAE.expandNodeID == 30933 && targets::kAE.collectDoorsID == 19071 &&
@@ -342,6 +347,59 @@ namespace
 			CHECK(Count(src, "ResolveAE(") == 2);
 			CHECK(Count(src, "if (target.lookup == targets::Lookup::kID) {\n\t\t\tstd::tie(func, callee) = ResolveAE(target);") == 1);
 		}
+		// 1.1.0, the notice: LookupFormByID, LookupReferenceByHandle, DebugNotification, GetCurrentLocation,
+		// BuildPlayerMarkerPath. AE IDs read from versionlib-1-7-104-0.bin, SE IDs = database.csv's id column (SE), VR =
+		// its vr column minus the image base
+		{
+			using A = std::array<std::uint64_t, 5>;
+			CHECK((targets::kAE.notice == A{ 14617, 12332, 52933, 19812, 40517 }));
+			CHECK((targets::kSE.notice == A{ 14461, 12204, 52050, 19385, 39441 }));
+			CHECK((targets::kVR.notice == A{ 0x1401A3F60 - kExe, 0x140143180 - kExe, 0x140908170 - kExe, 0x1402AABF0 - kExe, 0x1406C4D30 - kExe }));
+			// the lookup: in order, a missing or zero entry is 0, never a throw
+			const std::vector<Entry> table{ { 39441, 0x6A4540 }, { 12204, 0x1329D0 }, { 14461, 0x194230 }, { 52050, 0 }, { 30122, 0x481220 } };
+			const auto found = targets::FindAll(table, targets::kSE.notice);
+			CHECK((found == A{ 0x194230, 0x1329D0, 0, 0, 0x6A4540 }));
+			CHECK((targets::FindAll(std::vector<Entry>{}, targets::kSE.notice) == A{}));
+			// main.cpp: the notice's lookup is the table, never REL::ID (counted above: REL::ID( only in ResolveAE)
+			const auto src = MainSource();
+			CHECK(Count(src, "targets::FindAll(table, a_target.notice)") == 1);
+			CHECK(Count(src, "dpncf::notice::Record(a_node);") == 1);
+		}
+		// Notice.cpp: nothing that ends the game on a missing ID: no REL::ID, and none of the CommonLib calls that go
+		// through one (form and handle lookups, the extra list's locked GetByType, DebugNotification, the location calls)
+		{
+			const auto src = MainSource("Notice.cpp");
+			CHECK(!src.empty());
+			for (const auto bad : { "REL::ID", "RELOCATION_ID", "REL::Relocation", "LookupByID", "LookupByHandle(", "LookupReferenceByHandle(",
+					 "GetByType", "HasType", "DebugNotification(", "GetCurrentLocation(", "GetLocation(", "GetWorldspace(", "GetDisplayFullName(",
+					 "GetSingleton(" }) {
+				if (Count(src, bad) != 0) {
+					std::printf("Notice.cpp uses %s\n", bad);
+				}
+				CHECK(Count(src, bad) == 0);
+			}
+		}
+	}
+
+	// the VR offsets against the VR Address Library's database.csv ("id,sse,vr,status,name")
+	void Database(const char* a_csv)
+	{
+		std::ifstream f(a_csv);
+		CHECK(static_cast<bool>(f));
+		std::map<std::uint64_t, std::uint64_t> vr;
+		for (std::string line; std::getline(f, line);) {
+			std::istringstream in(line);
+			std::string        id, sse, addr;
+			if (std::getline(in, id, ',') && std::getline(in, sse, ',') && std::getline(in, addr, ',') && !id.empty() &&
+				std::isdigit(static_cast<unsigned char>(id[0])) && addr.starts_with("0x")) {
+				vr[std::stoull(id)] = std::stoull(addr, nullptr, 16);
+			}
+		}
+		for (std::size_t i = 0; i < targets::kSE.notice.size(); ++i) {
+			const auto it = vr.find(targets::kSE.notice[i]);
+			CHECK(it != vr.end() && it->second == kExe + targets::kVR.notice[i]);
+		}
+		std::printf("database.csv: %zu rows, the 5 notice rows checked\n", vr.size());
 	}
 
 	// the real code: AE 1.7.104 ID 30933 and SE 1.5.97 ID 30122, as read from the game exes
@@ -425,6 +483,9 @@ int main(int argc, char** argv)
 	Targets();
 	if (argc >= 3) {
 		Real(argv[1], argv[2]);
+		if (argc >= 4) {
+			Database(argv[3]);
+		}
 	} else {
 		std::printf("no game bytes given: the checks against the real code were skipped\n");
 	}

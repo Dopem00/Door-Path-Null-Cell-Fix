@@ -1,5 +1,6 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 #include "PCH.h"
+#include "Notice.h"
 #include "Site.h"
 #include "Targets.h"
 
@@ -27,7 +28,7 @@
 //   +0x60 mov rcx,[r13+0x18]      ; node->cell
 //   +0x64 call 19071              ; <-- patched; the result (rax) is not used after it
 //
-// SE 1.5.97 / VR 1.4.15 (not tested in game): 19071 is SE ID 18602 (meh321's SE->AE address match maps SE 0x140268BC0
+// SE 1.5.97 / VR 1.4.15 (both confirmed in game, 1.0.3): 19071 is SE ID 18602 (meh321's SE->AE address match maps SE 0x140268BC0
 // onto AE 1.6.318 0x14027B980 = 19071). ExpandNode is SE ID 30122 (0x140481220, named TeleportDoorSearch::Func1 in the
 // public 1.5.97 names; its neighbour AE 30934 is SE 30123 in se_ae.csv). On those runtimes the call is found by
 // scanning the function for "mov rcx,[reg+0x18] / call 18602" and patched only if exactly one such call exists. VR
@@ -36,6 +37,8 @@
 //
 // 1.0.2: when Creation Engine Tweaks already turned that call into a call of its own, the cave chains to it (Site.h).
 // 1.0.3: no REL::ID on SE or VR, which ended SkyrimVR at start on the missing ID 30122 (Targets.h).
+// 1.1.0: OnNullCell also tells Notice.cpp which door led to the null cell (log + on-screen notice). The cave, the patch
+// site and the byte checks are the same as in 1.0.3.
 
 namespace
 {
@@ -170,6 +173,7 @@ namespace
 		if (!g_detailLogged.exchange(true)) {
 			LogNode(a_node, a_doors);
 		}
+		dpncf::notice::Record(a_node);
 		return 0;
 	}
 
@@ -261,6 +265,30 @@ namespace
 		return std::pair{ base + found[0], base + found[1] };
 	}
 
+	// 1.1.0, the notice's game functions (Targets.h): fixed offsets on VR, else the loaded address library's table, which
+	// never fails on a missing ID; a missing one is one info line and only drops that detail
+	std::array<std::uintptr_t, 5> ResolveNotice(const Target& a_target)
+	{
+		const auto                    base = REL::Module::get().base();
+		std::array<std::uintptr_t, 5> out{};
+		if (a_target.lookup == targets::Lookup::kFixed) {
+			for (std::size_t i = 0; i < out.size(); ++i) {
+				out[i] = base + a_target.notice[i];
+			}
+			return out;
+		}
+		const REL::Offset2ID table;
+		const auto           found = targets::FindAll(table, a_target.notice);
+		for (std::size_t i = 0; i < out.size(); ++i) {
+			if (found[i] == 0) {
+				logger::info("notice: Address Library ID {} is not in this game's address library; the log has less detail", a_target.notice[i]);
+			} else {
+				out[i] = base + found[i];
+			}
+		}
+		return out;
+	}
+
 	void Install()
 	{
 		const auto ver = REL::Module::get().version();
@@ -268,10 +296,11 @@ namespace
 
 		const Target& target = targets::For(REL::Module::IsVR(), REL::Module::IsAE());
 		if (target.lookup == targets::Lookup::kFixed) {
-			logger::info("VR runtime: the offsets come from public address data (VR Address Library's addrlib.csv) and are not tested in game yet; patched only on an exact match");
-		} else if (!target.tested) {
-			logger::info("{} runtime: the IDs for it come from public address data and are not tested in game yet; patched only on an exact match",
-				target.runtime);
+			logger::info("VR runtime: the offsets come from public address data (VR Address Library's addrlib.csv) and are {}; patched only on an exact match",
+				target.tested ? "confirmed in game on 1.4.15"sv : "not tested in game yet"sv);
+		} else if (target.lookup == targets::Lookup::kOffset2ID) {
+			logger::info("{} runtime: the IDs for it come from public address data and are {}; patched only on an exact match", target.runtime,
+				target.tested ? "confirmed in game on 1.5.97"sv : "not tested in game yet"sv);
 		}
 
 		std::uintptr_t func = 0;
@@ -316,6 +345,7 @@ namespace
 				FuncName(target), mov + 4 - func, Where(found), CalleeName(target));
 		}
 
+		dpncf::notice::Init(ResolveNotice(target));
 		const auto call = mov + 4;
 		Cave       code(found.reg, found.target, reinterpret_cast<std::uintptr_t>(&OnNullCell));
 		code.ready();
@@ -358,6 +388,7 @@ namespace
 		if (g_applied && count != g_lastLogged) {
 			logger::info("null cell skipped {} time(s) since the game started; each would have been a crash in Mutex::Lock (cell+0x120)", count);
 			g_lastLogged = count;
+			dpncf::notice::LogCounts();
 		}
 	}
 

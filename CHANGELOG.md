@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 (20 Dec 2026)
+
+- Names the door the fix stepped in for. When a null cell is skipped, the log gets one entry per door per game session:
+  the door (FormID, base, name, cell, location, position, the plugins that placed it), the linked door on the other
+  side (gone, or there with no parent cell, with its plugins), whether the player's quest-marker path ran the search,
+  and the stack. The door comes from the search node itself (`+0x20`, the door the node was built from); the hook only
+  reads that pointer, the door's FormID and the stack, and the rest runs on the main thread.
+- On-screen notice, at most once per door per session: "Door Path Null Cell Fix stopped a crash at <door> (<place>).
+  See the log." Optional `DoorPathNullCellFix.ini` (shipped): `bNotify=true`; `false` turns the notice off, the log
+  always writes. A missing ini means the defaults.
+- `null cell skipped N time(s)` (on new game, load and save) is followed by one `N time(s): door ...` line per door.
+- SE 1.5.97 and VR 1.4.15 are confirmed in game (thanks BlockCode and Lockwoodbr): their load lines say so, and the
+  "please tell the author" line is gone for them.
+- The patch is unchanged: the same call sites, byte checks, scan, Creation Engine Tweaks chaining and cave. The
+  notice's game functions are looked up without the lookup that ends the game on a missing ID; a missing one is one
+  `notice:` log line.
+- Unit tests: the notice IDs and VR offsets (against the VR Address Library's database.csv), a source check that
+  `Notice.cpp` uses no Address Library ID lookup, and `tests/settings_test.cpp` for the ini.
+
 ## 1.0.3 (20 Dec 2026)
 
 - VR: fixes the message box "Failed to find the id within the address library: 30122" at SkyrimVR start, which

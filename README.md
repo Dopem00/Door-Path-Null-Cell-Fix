@@ -17,6 +17,10 @@ on the way leads to a cell that does not exist in the running game.
 fixed offsets, not the VR Address Library (see "Runtime coverage"). On SE, a missing Address Library ID or file is one
 `not applied` log line instead of a crash. AE unchanged.
 
+**1.1.0:** names the door it stepped in for, in the log and in an on-screen notice: "Door Path Null Cell Fix stopped a
+crash at <door> (<place>). See the log." (see "Which door?" below; the notice can be turned off in the optional
+`DoorPathNullCellFix.ini`). The patch itself is the same as 1.0.3. SE 1.5.97 and VR 1.4.15 are confirmed in game.
+
 ## The bug in plain words
 
 To find a path that goes through doors (out of a house, through a city gate, down a trapdoor), the game searches from
@@ -100,12 +104,50 @@ jmp  rax                  ; a real cell: the game's own call, registers and stac
 null:
 mov  rcx, <node register>
 mov  rax, OnNullCell
-jmp  rax                  ; count it, log the first one, return 0
+jmp  rax                  ; count it, log the first one, name the door (1.1.0), return 0
 ```
 
 A cell that is not null reaches 19071 exactly as before (the return address on the stack is the game's own). A null
 cell returns at once. The door array was already emptied at `+0x48`, so the node simply has no children and the
 search goes on.
+
+### Which door? (1.1.0)
+
+Each child node is built from one teleport door `D` of its parent's cell (1.7.104 offsets in ExpandNode):
+
+```
++0x0A6 mov rsi,[rcx+rax*8]   ; D, from the door array that 19071 fills
++0x3A3 call ...              ; D's ExtraTeleport: the linked door's handle (L)
++0x3AB call ...              ; L's handle -> LookupReferenceByHandle -> L->parentCell, or null when no reference
++0x3B0 mov [rbx+0x18],rax    ; the child's cell
++0x3BB mov [rbx+0x20],rsi    ; the child's door: D
++0x3CA ...                   ; +0x28..+0x30: L's position
+```
+
+So the node with the null cell names, at `+0x20`, the door `D` whose other side has no cell: either `L` does not exist
+any more (its handle names no reference), or `L` has no parent cell. The cave is unchanged: its null branch already
+passes the node to `OnNullCell`. There, on the search's thread, the plugin reads only the door pointer, its FormID and
+form type and `L`'s position, under an exception guard, plus the return addresses on the stack. Everything else is done
+on the main thread (an SKSE task): it looks the door up again by FormID and logs:
+
+- the door: FormID, base object and name, its cell (interior or exterior, with the worldspace), its location, position,
+  and the plugins that placed or edited it;
+- the linked door: whether its handle still names a reference; if so its FormID, base, flags (deleted, disabled), its
+  cell ("no parent cell" is the null cell), its persistent cell and its plugins;
+- who searched: "the player's quest-marker path" when `PlayerCharacter::BuildPlayerMarkerPath` is on the stack, else
+  "not the player's quest-marker path" (an NPC's trip or another path search), whether it ran on the main thread, and
+  the first 12 return addresses as `module+offset`. The search object itself holds no actor, so an NPC is not named.
+
+Each door is reported and shown once per game session; every later time is counted. All null-cell children of one
+search share one node (the search keys nodes by their cell), so when several doors lead to "no cell", the one named is
+the door of the cheapest route; a later search may name another.
+
+The game functions this uses are looked up like the fix's own, never through a lookup that ends the game on a missing
+ID (`tests/site_test.cpp` checks the source): AE IDs 14617 / 12332 / 52933 / 19812 / 40517, SE IDs 14461 / 12204 / 52050
+/ 19385 / 39441, VR fixed offsets `0x1A3F60` / `0x143180` / `0x908170` / `0x2AABF0` / `0x6C4D30` (the VR Address Library's
+`database.csv` rows for those SE IDs). They are `TESForm::LookupFormByID`, `LookupReferenceByHandle`, the game's
+notification function, `TESObjectREFR::GetCurrentLocation` and `PlayerCharacter::BuildPlayerMarkerPath` (only compared
+with the stack). A missing one is one `notice: ...` log line and drops only that detail; the fix stays on.
 
 ### Safety
 
@@ -147,8 +189,8 @@ build); the VR Address Library is not used. The SE code bytes were read from the
 call at +0x66, node register r15); the VR code bytes have since been seen in a player's log and matched the same way (tested in game on VR 1.4.15 by Lockwoodbr, 19 Dec 2026: `applied: offset 0x4911C0 +0x66`, node register r15), and the SE code was confirmed in game on 1.5.97 by BlockCode (20 Dec 2026: `applied: ID 30122 +0x66`, node register r15). That is why the plugin demands exactly one matching call and, on a mismatch,
 writes the bytes to its log.
 
-If you play on SE, please send us your `DoorPathNullCellFix.log` (GitHub issue or Nexus comment), whether it
-says `applied` or `not applied`.
+If your log says `not applied` on any runtime, please send us your `DoorPathNullCellFix.log` (GitHub issue or Nexus
+comment).
 
 ### Creation Engine Tweaks
 
@@ -186,9 +228,10 @@ any other game.
   active in front of it (1.0.2).
 - `not applied: ... already calls 0x... in <module>; unknown hook, left alone`: another plugin rewrote the call.
   Nothing was changed. Please tell us which plugin it is.
-- `SE runtime: ...` / `VR runtime: ...` and `... the code matched the expected pattern`: you are on a runtime we could
-  not test yet, and the fix applied. Please tell us. On VR the lines name offsets instead of IDs
+- `SE runtime: ... confirmed in game on 1.5.97` / `VR runtime: ... confirmed in game on 1.4.15` (1.1.0; up to 1.0.3:
+  "not tested in game yet"): which address data the runtime uses. On VR the lines name offsets instead of IDs
   (`applied: offset 0x4911C0 +0x... (call offset 0x27A190 ...)`).
+- `notice: bNotify=true (...)`: the on-screen notice setting, from `DoorPathNullCellFix.ini` or the default (1.1.0).
 - `not applied: the VR offsets are for Skyrim VR 1.4.15.0 only`: another VR version. Nothing was changed (1.0.3).
 - `not applied: Address Library ID ... is not in this game's address library` / `... file ... was not found`: SE
   without the matching Address Library. Nothing was changed, and the game goes on (1.0.3).
@@ -196,8 +239,13 @@ any other game.
   `code dump for the author` to `code dump end`, are the function's bytes: please send them to us.
 - `first null cell skipped this session: node ...`: once per session, the first time the fix catches a null cell, with
   what the node holds (worldspace, position).
+- `null cell #N: door <FormID> (base '<name>' ...) in <cell>, location ...: its other side has no cell` (1.1.0): once
+  per door per session, the door the fix stepped in for, followed by
+  `door placed by A.esp > B.esp` (the plugins that hold the door reference; the last one wins),
+  `linked door ...` (the door on the other side: gone, or there with "no parent cell", with its plugins),
+  `searched by ...` (the player's quest-marker path, or not) and `stack: ...`.
 - `null cell skipped N time(s) since the game started`: written on new game, load and save, when the number changed.
-  Each one would have been a crash.
+  Each one would have been a crash. Since 1.1.0 it is followed by one `N time(s): door ...` line per door.
 
 A number above 0 means a door in your game leads to a cell that is not there. The plugin keeps the game running; the
 door itself stays broken, so a path that needs it will go another way, or a quest marker may point at the door instead
@@ -210,7 +258,11 @@ Requirements: [SKSE64](https://skse.silverlock.org/) and [Address Library for SK
 need the [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101) for this plugin.
 
 Install with your mod manager, or copy `SKSE/Plugins/DoorPathNullCellFix.dll` into `Data/SKSE/Plugins/`. It has no
-`.esp` and no settings. It is safe to add or remove at any time, because it writes nothing into saves.
+`.esp`. It is safe to add or remove at any time, because it writes nothing into saves.
+
+Settings (1.1.0, optional): `SKSE/Plugins/DoorPathNullCellFix.ini` with `bNotify=true` (the default) shows
+"Door Path Null Cell Fix stopped a crash at <door> (<place>). See the log." once per door per game session;
+`bNotify=false` turns the notice off. The log names the door either way. Without the file, the defaults apply.
 
 Compatibility: works with everything that does not patch the same call site. Plugins that hook function 19071 itself
 (at its start) are fine: the call still reaches them, and a null cell simply never gets there. Creation Engine Tweaks

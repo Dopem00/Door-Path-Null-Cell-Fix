@@ -7,3 +7,9 @@
 - `src/main.cpp:350`: the "please tell the author (GitHub or Nexus) that it applied on your runtime" line is no longer
   needed for SE 1.5.97 and VR 1.4.15.
 - Then a new release (zip + pdb) on GitHub, Nexus 203747 and Dwemer 6814, each on the user's OK.
+
+## Done in 1.1.0 (20 Dec 2026, not released yet)
+
+- Both lines above are done: kSE and kVR are marked tested, the SE and VR load lines say "confirmed in game on 1.5.97" /
+  "on 1.4.15", and the "please tell the author" line no longer prints on any shipped runtime (all three are tested).
+- Left: the release (zip + pdb) on GitHub, Nexus 203747 and Dwemer 6814, each on the user's OK.
