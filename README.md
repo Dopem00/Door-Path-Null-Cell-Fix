@@ -9,6 +9,8 @@ on the way leads to a cell that does not exist in the running game.
 
 **Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/203747) · [GitHub releases](https://github.com/Dopem00/Door-Path-Null-Cell-Fix/releases)
 
+**Also available in one file:** [Dopem's Fixes - All in One](https://github.com/Dopem00/Dopems-Fixes) ([Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204402)) has this same fix together with FaceMorphLock Fix and Papyrus Long String Fix, with one switch per fix. It is at 1.0.1, built with the shared C runtime (fewer FLS slots).
+
 **1.0.1:** rebuilt from a neutral folder so the debug symbols carry no local paths; no code change.
 
 **1.0.2:** works together with Creation Engine Tweaks' `bPathing_DoorScanCache` (see "Creation Engine Tweaks" below).
