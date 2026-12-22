@@ -259,6 +259,8 @@ of through it.
 Requirements: [SKSE64](https://skse.silverlock.org/) and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
 (AE version on AE, "All in one" on SE 1.5.97). On VR: [SKSEVR](https://skse.silverlock.org/); since 1.0.3 VR does not
 need the [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101) for this plugin.
+The [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64,
+the latest 2015-2022 version; most setups have it already): since 1.1.0 the plugin uses the shared C runtime.
 
 Install with your mod manager, or copy `SKSE/Plugins/DoorPathNullCellFix.dll` into `Data/SKSE/Plugins/`. It has no
 `.esp`. It is safe to add or remove at any time, because it writes nothing into saves.
@@ -293,7 +295,7 @@ Needs: Visual Studio 2022 (C++ desktop workload or Build Tools), CMake 3.24+, Ni
 set VCPKG_ROOT=C:\path\to\vcpkg
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
   -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake ^
-  -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static-md ^
   -DCOMMONLIB_PATH=C:\path\to\CommonLibVR
 cmake --build build --config Release
 ```

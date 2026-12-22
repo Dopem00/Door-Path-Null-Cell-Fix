@@ -19,6 +19,10 @@
   `notice:` log line.
 - Unit tests: the notice IDs and VR offsets (against the VR Address Library's database.csv), a source check that
   `Notice.cpp` uses no Address Library ID lookup, and `tests/settings_test.cpp` for the ini.
+- Built with the shared C runtime (`/MD`, the Microsoft Visual C++ Redistributable) instead of building it into the
+  DLL. A DLL with the C runtime built in takes fiber local storage (FLS) slots, and Windows 7 and 8 allow only 128 per
+  process; when a setup runs out, the game crashes at launch. Needs the latest Visual C++ 2015-2022 Redistributable
+  (x64), which most setups already have.
 
 ## 1.0.3 (20 Dec 2026)
 
