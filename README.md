@@ -9,7 +9,7 @@ on the way leads to a cell that does not exist in the running game.
 
 **Download:** [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/203747) · [GitHub releases](https://github.com/Dopem00/Door-Path-Null-Cell-Fix/releases)
 
-**Also available in one file:** [Dopem's Fixes - All in One](https://github.com/Dopem00/Dopems-Fixes) ([Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204402)) has this same fix together with FaceMorphLock Fix, Papyrus Long String Fix and NPC Height and Weight Fix, with one switch per fix. It is at 1.1.0.
+**Also available in one file:** [Dopem's Fixes - All in One](https://github.com/Dopem00/Dopems-Fixes) ([Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/204402)) has this same fix together with FaceMorphLock Fix, Papyrus Long String Fix and NPC Height and Weight Fix, with one switch per fix. If you want only this fix, stay here. You do not need both.
 
 **1.0.1:** rebuilt from a neutral folder so the debug symbols carry no local paths; no code change.
 
@@ -259,7 +259,7 @@ of through it.
 ## Install
 
 Requirements: [SKSE64](https://skse.silverlock.org/) and [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
-(AE version on AE, "All in one" on SE 1.5.97). On VR: [SKSEVR](https://skse.silverlock.org/); since 1.0.3 VR does not
+(take the main file, All in One: the same file works for 1.5.97, 1.6 and 1.7). On VR: [SKSEVR](https://skse.silverlock.org/); since 1.0.3 VR does not
 need the [VR Address Library for SKSEVR](https://www.nexusmods.com/skyrimspecialedition/mods/58101) for this plugin.
 The [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) (x64,
 the latest 2015-2022 version; most setups have it already): since 1.1.0 the plugin uses the shared C runtime.
