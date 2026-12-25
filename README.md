@@ -21,7 +21,7 @@ fixed offsets, not the VR Address Library (see "Runtime coverage"). On SE, a mis
 
 **1.1.0:** names the door it stepped in for, in the log and in an on-screen notice: "Door Path Null Cell Fix stopped a
 crash at <door> (<place>). See the log." (see "Which door?" below; the notice can be turned off in an optional
-`DoorPathNullCellFix.ini`, which you make yourself: see "Settings" under "Install"). The patch itself is the same as 1.0.3. SE 1.5.97 and VR 1.4.15 are confirmed in game.
+`DoorPathNullCellFix.ini`, which you make yourself: see "Settings" under "Install"). The patch itself is the same as 1.0.3. SE 1.5.97 and VR 1.4.15 were confirmed in game with 1.0.3.
 
 **1.1.1:** starts whatever letters the path to your Documents folder has, and when the log file cannot be written. The fix
 itself is the same as 1.1.0.
