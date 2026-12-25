@@ -1,5 +1,6 @@
 // Door Path Null Cell Fix - SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE and NOTICE)
 #include "PCH.h"
+#include "LogFile.h"
 #include "Notice.h"
 #include "Site.h"
 #include "Targets.h"
@@ -62,7 +63,7 @@ namespace
 		if (!path) {
 			return;
 		}
-		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>((*path / std::format("{}.log", kName)).string(), true);
+		auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(dpncf::OpenLog(*path / std::format("{}.log", kName)));
 		auto log = std::make_shared<spdlog::logger>(std::string(kName), std::move(sink));
 		log->set_level(spdlog::level::info);
 		log->flush_on(spdlog::level::info);

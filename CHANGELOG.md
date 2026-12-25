@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 (24 Dec 2026)
+
+- Fixed: the plugin did not start when the path to your Documents folder has letters that Windows can't write in its
+  own language (a Chinese user name on an English PC, for example), or when the log file could not be written.
+- No change to the fix itself, its settings or its log lines. If the plugin starts for you now, you notice nothing.
+
 ## 1.1.0 (20 Dec 2026)
 
 - Names the door the fix stepped in for. When a null cell is skipped, the log gets one entry per door per game session:
